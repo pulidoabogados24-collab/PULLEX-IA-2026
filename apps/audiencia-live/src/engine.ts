@@ -35,9 +35,10 @@ export function getHour(text: string): number | null {
   if (!match) return null;
   let h = numbers[match[1]] ?? Number(match[1]);
   if (h > 23 || h < 0 || Number.isNaN(h)) return null;
-  const period = match[2] || (s.match(/\b(p\s*m|a\s*m)\b/)?.[1] === "p m" ? "tarde" : "");
+  const meridiem = s.match(/\b(p\s*m|a\s*m)\b/)?.[1];
+  const period = match[2] || (meridiem === "p m" ? "tarde" : meridiem === "a m" ? "manana" : "");
   if ((period === "tarde" || period === "noche") && h < 12) h += 12;
-  if (period === "manana" && h === 12) h = 0;
+  if ((period === "manana" || period === "noche") && h === 12) h = 0;
   return h;
 }
 function topic(text: string): string {
@@ -78,6 +79,10 @@ export function compareStatement(
   const best=scored[0];
   if (best.score < 3.5) return make("not-found","No se encontró un fragmento anterior sobre el mismo asunto; la ausencia no demuestra contradicción.",null,"baja","¿Puede explicar con más detalle lo sucedido?");
   const prior=best.src;
+  const negation=/\b(no|nunca|jamas|ningun|ninguna|tampoco|sin)\b/;
+  if(negation.test(normalize(currentQuote))!==negation.test(normalize(prior.quote))) {
+    return make("inconclusive","Una de las expresiones contiene una negación. El motor no determina por sí solo si ambas versiones son incompatibles.",prior,"¿Puede aclarar si vio u observó ese hecho y en qué momento?");
+  }
   const olderHour=getHour(prior.quote), newerHour=getHour(currentQuote);
   if (currentTopic==="hora de llegada" && olderHour!==null && newerHour!==null) {
     const difference=Math.abs(olderHour-newerHour);
@@ -109,3 +114,4 @@ export const DEMO_TURNS = [
   {speaker:"Boris",text:"El agresor tenía una chaqueta negra"},
   {speaker:"Boris",text:"La persona salió corriendo y después se subió a una motocicleta"},
 ];
+

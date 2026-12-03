@@ -21,8 +21,8 @@ const initialData:SavedData={cases:[DEMO_CASE],sources:DEMO_SOURCES,turns:[],fin
 const names:Record<View,string>={audiencia:"Audiencia Live",expedientes:"Expedientes",biblioteca:"Biblioteca",declarantes:"Declarantes",hallazgos:"Hallazgos",preguntas:"Preguntas",informes:"Informes",arquitectura:"Arquitectura"};
 const navItems:View[]=["audiencia","expedientes","biblioteca","declarantes","hallazgos","preguntas","informes","arquitectura"];
 const labels:Record<FindingResult["category"],string>={
-  "possible-contradiction":"Posible contradicción",coincides:"Coincide",
-  expansion:"Ampliación de versión","not-found":"No consta",inconclusive:"No concluyente"
+  "possible-contradiction":"Posible diferencia entre versiones",coincides:"Coincidencia textual",
+  expansion:"Ampliación de relato","not-found":"Sin antecedente localizado",inconclusive:"No concluyente"
 };
 const uid=()=>Math.random().toString(36).slice(2)+Date.now().toString(36);
 function safeLoad():SavedData{
@@ -135,11 +135,14 @@ export default function App(){
     if(!file)return;
     if(!/\.txt$/i.test(file.name)){setMessage("Esta versión solo lee TXT. Para PDF o DOCX se requiere implementar un extractor verificable.");return;}
     if(file.size>750000){setMessage("Límite de esta versión: 750 KB por documento TXT.");return;}
-    const text=await file.text();const chunks=text.split(/\n+/).map(x=>x.trim()).filter(Boolean);
-    if(!chunks.length){setMessage("El TXT no contiene texto legible.");return;}
-    const newItems:SourceFragment[]=chunks.map((quote,i)=>({id:uid(),caseId:activeId,declarant:newDeclarant||"Sin identificar",quote,source:file.name,location:"Línea "+(i+1)}));
-    setData(prev=>({...prev,sources:[...prev.sources,...newItems]}));
-    setMessage("Documento TXT indexado: "+chunks.length+" líneas.");
+    try{
+      const text=await file.text();
+      const chunks=text.split(/\r?\n/).map((line,index)=>({quote:line.trim(),line:index+1})).filter(item=>item.quote);
+      if(!chunks.length){setMessage("El TXT no contiene texto legible.");return;}
+      const newItems:SourceFragment[]=chunks.map(({quote,line})=>({id:uid(),caseId:activeId,declarant:newDeclarant.trim()||"Sin identificar",quote,source:file.name,location:"Línea "+line}));
+      setData(prev=>({...prev,sources:[...prev.sources,...newItems]}));
+      setMessage("Documento TXT indexado: "+chunks.length+" fragmentos.");
+    }catch{setMessage("No se pudo leer el TXT. Comprueba que el archivo no esté dañado e inténtalo de nuevo.");}
   };
   const review=(status:Review)=>{if(!selected)return;setData(prev=>({...prev,findings:prev.findings.map(f=>f.id===selected.id?{...f,review:status}:f)}));};
   const saveQuestion=()=>{
@@ -148,7 +151,7 @@ export default function App(){
     setMessage("Pregunta guardada en el expediente.");
   };
   const exportReport=()=>{
-    const report={notice:"Motor local experimental. Hallazgos pendientes de revisión jurídica.",case:activeCase,sources:docs,turns,findings,questions,exportedAt:new Date().toISOString()};
+    const report={notice:"Motor local experimental. Las alertas no prueban falsedad ni contradicción judicial; requieren revisión humana.",case:activeCase,sources:docs,turns,findings:findings.map(f=>({...f,review:f.review==="confirmed"?"revisado por usuario":f.review==="dismissed"?"descartado por usuario":"pendiente de revisión"})),questions,exportedAt:new Date().toISOString()};
     exportFile("PULLEX_Audiencia_"+activeId+".json",JSON.stringify(report,null,2));
   };
   const navIcon=(v:View)=>{
@@ -158,7 +161,7 @@ export default function App(){
   const findingList=<div className="stack">
     <div className="filter-row"><select aria-label="Filtrar hallazgos" value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">Todos ({findings.length})</option>{Object.entries(labels).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></div>
     {!filtered.length&&<div className="empty">Aún no hay hallazgos. Reproduce la simulación o ingresa una declaración.</div>}
-    {filtered.map(f=><button key={f.id} onClick={()=>setSelectedId(f.id)} className={"finding "+(selected?.id===f.id?"active":"")}><div className="finding-top"><TypePill category={f.category}/><small>{f.at}</small></div><strong>{f.topic}</strong><p>{f.reason}</p><small>Revisión: {f.review==="pending"?"pendiente":f.review==="confirmed"?"validado por usuario":"descartado"}</small></button>)}
+    {filtered.map(f=><button key={f.id} onClick={()=>setSelectedId(f.id)} className={"finding "+(selected?.id===f.id?"active":"")}><div className="finding-top"><TypePill category={f.category}/><small>{f.at}</small></div><strong>{f.topic}</strong><p>{f.reason}</p><small>Revisión: {f.review==="pending"?"pendiente":f.review==="confirmed"?"revisado por usuario":"descartado por usuario"}</small></button>)}
   </div>;
   const detail=<div className="stack detail">
     {!selected?<div className="empty">Selecciona un hallazgo para contrastar versiones.</div>:<>
@@ -166,11 +169,11 @@ export default function App(){
       <h3>{selected.topic}</h3>
       <p>{selected.reason}</p>
       <div className="comparison"><div><span>DECLARACIÓN ACTUAL</span><p>“{selected.currentQuote}”</p></div><div><span>FUENTE ANTERIOR</span><p>{selected.priorQuote?"“"+selected.priorQuote+"”":"No encontrada en el índice del declarante"}</p></div></div>
-      <div className="source"><FileText size={17}/><div><strong>{selected.source||"Sin fuente anterior encontrada"}</strong><small>{selected.location||"No aplica"} · Certeza del patrón: {selected.confidence}</small></div></div>
+      <div className="source"><FileText size={17}/><div><strong>{selected.source||"Sin fuente anterior encontrada"}</strong><small>{selected.location||"No aplica"} · Nivel orientativo del patrón: {selected.confidence}</small></div></div>
       <label htmlFor="question">Pregunta sugerida para revisión del abogado</label>
       <textarea id="question" rows={3} value={questionDraft} onChange={e=>setQuestionDraft(e.target.value)}/>
       <div className="action-row"><button onClick={saveQuestion}><Plus size={15}/> Guardar pregunta</button><button className="outline" onClick={()=>{void navigator.clipboard?.writeText(questionDraft);setMessage("Pregunta copiada, si el navegador lo permite.");}}><Copy size={15}/> Copiar</button></div>
-      <div className="action-row"><button className="outline ok" onClick={()=>review("confirmed")}><CheckCircle2 size={15}/> Validar</button><button className="outline danger" onClick={()=>review("dismissed")}><XCircle size={15}/> Descartar</button></div>
+      <div className="action-row"><button className="outline ok" onClick={()=>review("confirmed")}><CheckCircle2 size={15}/> Marcar revisado</button><button className="outline danger" onClick={()=>review("dismissed")}><XCircle size={15}/> Descartar</button></div>
       <small className="warning">La clasificación es experimental: no prueba que una persona esté mintiendo ni determina admisibilidad probatoria.</small>
     </>}
   </div>;
@@ -178,7 +181,7 @@ export default function App(){
     <aside className="sidebar">
       <div className="brand"><div className="brand-icon"><Scale size={22}/></div><div><b>PULLEX IA</b><small>AUDIENCIA LIVE · by UMBRAL</small></div></div>
       <div className="case-label">EXPEDIENTE ACTIVO</div>
-      <select className="case-select" value={activeId} onChange={e=>{stopDemo();setActiveId(e.target.value);setSelectedId(null);}} aria-label="Elegir expediente">{data.cases.map(c=><option value={c.id} key={c.id}>{c.title}</option>)}</select>
+      <select className="case-select" value={activeId} onChange={e=>{stopDemo();stopMic();setActiveId(e.target.value);setSelectedId(null);}} aria-label="Elegir expediente">{data.cases.map(c=><option value={c.id} key={c.id}>{c.title}</option>)}</select>
       <nav aria-label="Módulos">{navItems.map(v=><button key={v} className={"nav-button "+(view===v?"current":"")} onClick={()=>setView(v)}>{navIcon(v)}{names[v]}</button>)}</nav>
       <div className="sidebar-bottom"><ShieldCheck size={17}/><span>MODO LOCAL EXPERIMENTAL<br/><small>Sin nube ni copia de seguridad</small></span></div>
     </aside>
@@ -196,18 +199,19 @@ export default function App(){
             {turns.map(t=><div className="turn" key={t.id}><div className="turn-meta"><b>{t.speaker}</b><small>{t.at} · {t.origin}</small></div><p>{t.text}</p></div>)}
             {interim&&<div className="turn provisional"><small>Transcripción provisional</small><p>{interim}</p></div>}
           </div><div className="transcript-input"><label htmlFor="speaker">Participante (asignación manual)</label><select id="speaker" value={speaker} onChange={e=>setSpeaker(e.target.value)}><option>Boris</option><option>Defensor</option><option>Fiscal</option><option>Juez</option>{[...new Set(docs.map(s=>s.declarant))].filter(s=>!["Boris","Defensor","Fiscal","Juez"].includes(s)).map(s=><option key={s}>{s}</option>)}</select><textarea rows={3} placeholder="Escribe una declaración; se comparará con los documentos del declarante…" value={input} onChange={e=>setInput(e.target.value)}/><button onClick={()=>{addTurn(input);setInput("");}}>Agregar y analizar</button></div></div>
-          <div className="panel"><div className="panel-head"><h2>Alertas inteligentes</h2><span>{findings.length} hallazgos</span></div><div className="scroll">{findingList}</div></div>
+          <div className="panel"><div className="panel-head"><h2>Hallazgos sugeridos</h2><span>{findings.length} hallazgos</span></div><div className="scroll">{findingList}</div></div>
           <div className="panel"><div className="panel-head"><h2>Contraste documental</h2><span>Fuente verificable</span></div><div className="scroll">{detail}</div></div>
         </section>
       </>}
       {view==="expedientes"&&<section className="surface"><div className="section-top"><h2>Expedientes locales</h2><button onClick={createCase}><Plus size={16}/> Crear expediente</button></div><p>La información se guarda solo en este navegador y puede perderse. No cargar expedientes reservados.</p><div className="cards">{data.cases.map(c=><button className="case-card" key={c.id} onClick={()=>{setActiveId(c.id);setView("audiencia");}}><FolderOpen/><strong>{c.title}</strong><small>{c.radicado}</small><p>{c.delito}</p></button>)}</div></section>}
-      {view==="biblioteca"&&<section className="surface"><h2>Biblioteca documental</h2><p>Fragmentos del expediente actual. Solo texto pegado y TXT en este MVP; PDF/OCR requieren integración adicional.</p><div className="form-grid"><div><label>Declarante</label><input value={newDeclarant} onChange={e=>setNewDeclarant(e.target.value)}/><label>Fuente / nombre del documento</label><input value={newSource} onChange={e=>setNewSource(e.target.value)}/><label>Declaración anterior — una frase por línea</label><textarea rows={6} value={newQuote} onChange={e=>setNewQuote(e.target.value)}/><div className="action-row"><button onClick={addSource}><Plus size={16}/> Añadir declaración</button><label className="file-label">Subir TXT<input type="file" accept=".txt,text/plain" onChange={e=>void addFile(e.target.files?.[0])}/></label></div></div><div><h3>{docs.length} fragmentos indexados</h3><div className="stack">{docs.map(d=><div className="source-card" key={d.id}><strong>{d.declarant}</strong><small>{d.source} · {d.location}</small><p>“{d.quote}”</p></div>)}</div></div></div></section>}
+      {view==="biblioteca"&&<section className="surface"><h2>Biblioteca documental</h2><p>Fragmentos del expediente actual. Solo texto pegado y TXT en este MVP; PDF/OCR requieren integración adicional.</p><div className="form-grid"><div><label>Declarante</label><input value={newDeclarant} onChange={e=>setNewDeclarant(e.target.value)}/><label>Fuente / nombre del documento</label><input value={newSource} onChange={e=>setNewSource(e.target.value)}/><label>Declaración anterior — una frase por línea</label><textarea rows={6} value={newQuote} onChange={e=>setNewQuote(e.target.value)}/><div className="action-row"><button onClick={addSource}><Plus size={16}/> Añadir declaración</button><label className="file-label">Subir TXT<input type="file" accept=".txt,text/plain" onChange={e=>{const file=e.currentTarget.files?.[0];e.currentTarget.value="";void addFile(file);}}/></label></div></div><div><h3>{docs.length} fragmentos indexados</h3><div className="stack">{docs.map(d=><div className="source-card" key={d.id}><strong>{d.declarant}</strong><small>{d.source} · {d.location}</small><p>“{d.quote}”</p></div>)}</div></div></div></section>}
       {view==="declarantes"&&<section className="surface"><h2>Declarantes del expediente</h2><p>Identificación manual; el navegador no distingue automáticamente a los hablantes.</p><div className="cards">{[...new Set([...docs.map(d=>d.declarant),...turns.map(t=>t.speaker)])].map(w=><div className="case-card" key={w}><Scale/><strong>{w}</strong><small>{docs.filter(d=>d.declarant===w).length} fragmentos anteriores</small></div>)}</div></section>}
       {view==="hallazgos"&&<section className="surface"><h2>Hallazgos y revisión humana</h2><div className="form-grid"><div>{findingList}</div><div>{detail}</div></div></section>}
       {view==="preguntas"&&<section className="surface"><h2>Preguntas guardadas</h2><p>Preguntas para revisión jurídica, no guiones obligatorios.</p><div className="stack">{questions.length===0&&<p className="empty">Selecciona un hallazgo y guarda una pregunta.</p>}{questions.map(q=><div className="source-card" key={q.id}><small>{q.at}</small><p>{q.text}</p><button className="outline" onClick={()=>void navigator.clipboard?.writeText(q.text)}><Copy size={15}/> Copiar</button></div>)}</div></section>}
-      {view==="informes"&&<section className="surface"><h2>Informe de audiencia</h2><p>Generado a partir de datos locales. No es un acta oficial.</p><div className="stats"><div><b>{turns.length}</b><span>Intervenciones</span></div><div><b>{findings.length}</b><span>Hallazgos</span></div><div><b>{findings.filter(f=>f.review==="confirmed").length}</b><span>Validados</span></div><div><b>{questions.length}</b><span>Preguntas</span></div></div><div className="action-row"><button onClick={exportReport}><Download size={16}/> Descargar informe JSON</button><button className="outline" onClick={()=>window.print()}><FileText size={16}/> Imprimir / guardar PDF</button></div><div className="stack">{findings.map(f=><div className="source-card" key={f.id}><TypePill category={f.category}/><p>{f.currentQuote}</p><small>Anterior: {f.priorQuote||"No encontrada"} · Estado: {f.review}</small></div>)}</div></section>}
+      {view==="informes"&&<section className="surface"><h2>Informe de audiencia</h2><p>Generado a partir de datos locales. No es un acta oficial.</p><div className="stats"><div><b>{turns.length}</b><span>Intervenciones</span></div><div><b>{findings.length}</b><span>Hallazgos</span></div><div><b>{findings.filter(f=>f.review==="confirmed").length}</b><span>Revisados por usuario</span></div><div><b>{questions.length}</b><span>Preguntas</span></div></div><div className="action-row"><button onClick={exportReport}><Download size={16}/> Descargar informe JSON</button><button className="outline" onClick={()=>window.print()}><FileText size={16}/> Imprimir / guardar PDF</button></div><div className="stack">{findings.map(f=><div className="source-card" key={f.id}><TypePill category={f.category}/><p>{f.currentQuote}</p><small>Anterior: {f.priorQuote||"No encontrada"} · Estado: {f.review==="confirmed"?"revisado por usuario":f.review==="dismissed"?"descartado por usuario":"pendiente de revisión"}</small></div>)}</div></section>}
       {view==="arquitectura"&&<section className="surface"><h2>Arquitectura modular</h2><p>React / TypeScript · captura con autorización · comparación local explicable · trazabilidad de fuentes · revisión humana</p><div className="architecture"><div>Micrófono / texto manual</div><span>↓</span><div>Transcripción final + hablante asignado</div><span>↓</span><div>Recuperación de fragmentos del mismo expediente y declarante</div><span>↓</span><div>Motor experimental de contraste</div><span>↓</span><div>Alertas con citas exactas → revisión → informe</div></div><h3>Límites de seguridad</h3><p>No hay servidor, autenticación, cifrado de localStorage, RLS, OCR ni IA semántica. El reconocimiento de voz depende del navegador y puede usar servicios de terceros. Solo apto para simulaciones.</p><h3>Producción futura</h3><p>API autenticada, PostgreSQL con RLS, almacenamiento privado, STT y diarización autorizados, controles de retención, auditoría y validación jurídica antes de usar expedientes reales.</p></section>}
       <footer>© PULLEX IA by UMBRAL · Módulo experimental · No usar con información judicial reservada</footer>
     </main>
   </div>;
 }
+
